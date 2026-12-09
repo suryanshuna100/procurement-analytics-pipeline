@@ -11,8 +11,9 @@ from pyspark.sql import functions as F
 from utility.spark_session import spark_session
 from utility.logging_config import logger
 from utility.column_rename import rename_columns
-from resources.dev.config import sap_landing_path, bronze_path, po_mandatory_columns
+from resources.dev.config import sap_landing_path, bronze_root, SAP_TABLES, ops_path
 from resources.dev.config import processing_date as default_processing_date
+from utility.run_log import build_log_row, write_run_log
 
 def valid_date(value: str) -> str:
     """Accept only YYYY-MM-DD so a bad value never reaches a path or replaceWhere."""
@@ -22,13 +23,20 @@ def valid_date(value: str) -> str:
         raise argparse.ArgumentTypeError(f"Invalid date '{value}', expected YYYY-MM-DD")
 
 
-def parse_args(default_date: str) -> argparse.Namespace:
+def parse_args(default_date: str, table_names: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Load PO data from landing to bronze Delta table")
     parser.add_argument(
         "--processing-date",
         type=valid_date,
         default=default_date,
         help="Snapshot date to process, YYYY-MM-DD",
+    )
+
+    parser.add_argument(
+        "--tables",
+        nargs = "+",
+        choices = table_names,
+        help = "List of SAP tables to process, e.g. t001 t001k t001w t024 tcurr mara makt ekko ekpo",
     )
     return parser.parse_args()
 
@@ -115,31 +123,59 @@ def reconcile(spark: SparkSession, bronze_path: str, processing_date: str, src_c
         "num_files": int(metrics["numFiles"]),
     }
 
+def load_table(spark, table, cfg, processing_date, run_id):
+    landing = os.path.join(sap_landing_path, table, f"dt={processing_date}")
+    target = os.path.join(bronze_root, table)
+
+    check_success_file(landing)
+    df = read_landing(spark, landing)
+    df = validate_columns(df, cfg["columns"])
+    df = rename_columns(df)
+    df = add_audit_columns(df, run_id, processing_date)
+    src_count = df.count()
+    write_bronze(spark, df, target, processing_date)
+    return reconcile(spark, target, processing_date, src_count)
+
 def main() -> None:
-    args = parse_args(default_processing_date)
+    args = parse_args(default_processing_date, list(SAP_TABLES))
     processing_date = args.processing_date
+    tables = args.tables or list(SAP_TABLES)
     run_id = str(uuid4())
-    logger.info("Run %s started | processing_date=%s", run_id, processing_date)
+    logger.info("Run %s started | date=%s | tables=%s", run_id, processing_date, tables)
 
-    path = os.path.join(sap_landing_path, f"dt={processing_date}")
-    check_success_file(path)
-
-    spark = spark_session("po_data_bronze_layer", use_delta=True)
+    results, failed, log_rows = {}, {}, []
+    log_ok = True
+    spark = spark_session("sap_bronze", use_delta=True)
     try:
-        df = read_landing(spark, path)
-        df = validate_columns(df, po_mandatory_columns)
-        df = rename_columns(df)
-        df = add_audit_columns(df, run_id, processing_date)
+        for table in tables:
+            started_at = datetime.now()
+            try:
+                results[table] = load_table(spark, table, SAP_TABLES[table], processing_date, run_id)
+                logger.info(f"loaded {table} for {processing_date} | {results[table]}")
+                log_rows.append(build_log_row(run_id, "bronze", table, processing_date, "success",
+                                               started_at, datetime.now(), results[table]))
+            except Exception as e:
+                logger.exception("Run %s failed for %s", table, processing_date)
+                failed[table] = str(e)
+                log_rows.append(build_log_row(run_id, "bronze", table, processing_date, "failed",
+                                               started_at, datetime.now(), error=str(e)))
 
-        src_count = df.count()
-        write_bronze(spark, df, bronze_path, processing_date)
-        result = reconcile(spark, bronze_path, processing_date, src_count)
-        logger.info("Run %s finished: %s", run_id, result)
-    except Exception:
-        logger.exception("Run %s failed for %s", run_id, processing_date)
-        raise
+        try:
+            write_run_log(spark, log_rows, os.path.join(ops_path, "run_log"))
+        except Exception as e:
+            logger.exception("Run %s failed to write run log", run_id)
+            log_ok = False
     finally:
         spark.stop()
+    logger.info("Run %s done | loaded=%s | failed=%s | run_log=%s",
+            run_id, len(results), sorted(failed) or "none", "ok" if log_ok else "FAILED")
+    if failed or not log_ok:
+        problems = []
+        if failed:
+            problems.append(f"{len(failed)} table(s) failed: {sorted(failed)}")
+        if not log_ok:
+            problems.append("run log write failed")
+        raise RuntimeError(f"Run {run_id}: " + "; ".join(problems))
 
 
 if __name__ == "__main__":
