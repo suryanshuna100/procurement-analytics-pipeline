@@ -56,9 +56,6 @@ def parse_timestamp(col: Column) -> Column:
 
     pass
 
-
-
-
 def parse_sap_inverted_date(col: Column) -> Column:
     """SAP inverted date (99999999 - YYYYMMDD, used in TCURR.GDATU) -> date.
     Blank, null or invalid -> null."""

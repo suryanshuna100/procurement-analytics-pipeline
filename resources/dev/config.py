@@ -76,6 +76,7 @@ SAP_TABLES = {
         "keys": ["MATNR", "BWKEY", "BWTAR"],  # BWTAR may be empty -> null-safe join (<=>) in silver
         "load_type": "full",  # 1,135 rows every day | {7: 1135}
         "columns": ["MATNR", "BWKEY", "BWTAR", "BKLAS", "VPRSV", "STPRS", "VERPR", "PEINH"],
+        "optional_keys": ["BWTAR"], #empty unless split valuation
     },
 
     # ---------------- Vendor ----------------
