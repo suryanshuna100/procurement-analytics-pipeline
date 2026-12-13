@@ -10,7 +10,11 @@ gold_path        = f"{DATA_ROOT}/gold"
 ops_path         = f"{DATA_ROOT}/ops"              # run_log, DQ results, quarantine
 checkpoint_path  = f"{DATA_ROOT}/checkpoints"
 
+
+
 bronze_root      = f"{bronze_path}/sap"            # one Delta table per SAP table: bronze/sap/<table>
+silver_root = f"{silver_path}/sap"            # one Delta table per SAP table: silver/sap/<table>
+quarantine_path = f"{ops_path}/quarantine"
 
 processing_date = date.today().strftime("%Y-%m-%d")
 
