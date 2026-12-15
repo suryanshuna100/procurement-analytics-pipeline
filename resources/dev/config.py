@@ -10,6 +10,7 @@ gold_path        = f"{DATA_ROOT}/gold"
 ops_path         = f"{DATA_ROOT}/ops"              # run_log, DQ results, quarantine
 checkpoint_path  = f"{DATA_ROOT}/checkpoints"
 dq_results_path = f"{ops_path}/dq_results"
+recon_results_path = f"{ops_path}/recon_results"
 
 
 
